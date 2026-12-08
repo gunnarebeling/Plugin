@@ -122,6 +122,33 @@ public class ImdbListsTask : IScheduledTask
         progress.Report(100);
     }
 
+    /// <summary>
+    /// The client name IMDb's own site sends with every GraphQL call. Since late November 2026
+    /// the endpoint answers 403 to any request that doesn't carry it, even with the Origin and
+    /// Referer headers in place, so every chart came back empty.
+    /// </summary>
+    internal const string ImdbClientNameHeader = "x-imdb-client-name";
+    internal const string ImdbClientName = "imdb-web-next-localized";
+
+    /// <summary>
+    /// The POST IMDb's GraphQL accepts: a browser user agent, the imdb.com Origin and Referer,
+    /// and the <see cref="ImdbClientNameHeader"/> it has required since late November 2026.
+    /// </summary>
+    internal static HttpRequestMessage BuildChartRequest(string endpoint, string query)
+    {
+        var payload = new { query = query };
+        var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(payload), System.Text.Encoding.UTF8, "application/json")
+        };
+        request.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+        request.Headers.Accept.ParseAdd("application/json");
+        request.Headers.TryAddWithoutValidation("Origin", "https://www.imdb.com");
+        request.Headers.Referrer = new Uri("https://www.imdb.com/");
+        request.Headers.TryAddWithoutValidation(ImdbClientNameHeader, ImdbClientName);
+        return request;
+    }
+
     public async Task<List<CustomRowItem>> FetchChartAsync(string key, CancellationToken cancellationToken)
     {
         if (!ChartMap.TryGetValue(key, out var chartType))
@@ -156,18 +183,10 @@ public class ImdbListsTask : IScheduledTask
 }
 ";
 
-        var payload = new { query = query };
         var client = _httpClientFactory.CreateClient();
         client.Timeout = TimeSpan.FromSeconds(60);
 
-        var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
-        {
-            Content = new StringContent(JsonSerializer.Serialize(payload), System.Text.Encoding.UTF8, "application/json")
-        };
-        request.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
-        request.Headers.Accept.ParseAdd("application/json");
-        request.Headers.TryAddWithoutValidation("Origin", "https://www.imdb.com");
-        request.Headers.Referrer = new Uri("https://www.imdb.com/");
+        using var request = BuildChartRequest(endpoint, query);
 
         using var response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
 
